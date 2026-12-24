@@ -1,0 +1,13 @@
+{
+  "name": "claude-image-preview",
+  "owner": { "name": "suhani-padmani", "url": "https://github.com/suhani-padmani" },
+  "plugins": [
+    {
+      "name": "image-preview",
+      "source": "./",
+      "description": "See pasted images and images from Claude's work as thumbnails, and click one to enlarge it in place",
+      "category": "productivity",
+      "tags": ["images", "preview", "thumbnails", "mod", "terminal"]
+    }
+  ]
+}
