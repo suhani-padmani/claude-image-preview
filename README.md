@@ -33,6 +33,10 @@ Supported files: PNG, JPG, WebP, GIF (first frame), HEIC, TIFF, BMP, SVG and PDF
 - Copies it makes to draw a picture (for example a PDF page) are deleted when the session ends.
 - If you also have the image-view mod, image-preview hides its row so pictures don't show twice.
 
+## If pictures don't appear
+
+Run `/image-preview` in Claude Code. It shows whether your terminal draws real pictures, where the mod looks for pasted images, and what it currently sees.
+
 ## Settings
 
 Set `CLAUDE_IMAGE_PREVIEW_RENDERER` to `image` or `blocks` (in the `env` block of `~/.claude/settings.json`) to choose the picture style yourself instead of letting the mod decide.

@@ -32,7 +32,9 @@ const PATH_IN_TEXT = /(?:^|[\s'"=(:])((?:~|\.{1,2})?\/?[\w@%+.,\/-]*\.(?:png|jpe
 
 type Picture = { path: string; width: number; height: number }
 
-let sessionFolder: string | undefined
+// The session's temp folder, remembered per session id (a /clear or resume starts a new one).
+let sessionFolder: { id: string; path: string } | undefined
+let isWatching = false
 // Whether this terminal shows real pictures; otherwise pictures are drawn in blocks.
 let realPictures: boolean | undefined
 const thumbs = new Map<string, Thumb | null>()
@@ -48,14 +50,17 @@ const madeFiles = new Set<string>()
 
 // Claude Code keeps this session's temp files in <tmp>/claude-<uid>/<project>/<session>/.
 async function findSessionFolder($: EngineInterface): Promise<string | undefined> {
-  if (sessionFolder) return sessionFolder
   const sessionId = await $.session.id()
+  if (sessionFolder?.id === sessionId) return sessionFolder.path
   const base = ((await $.env.get('CLAUDE_CODE_TMPDIR')) ?? '/tmp').replace(/\/+$/, '')
   const uid = (await $.process.run(['id', '-u'])).stdout.trim()
   const root = `${base}/claude-${uid}`
   for (const entry of await $.fs.list(root).catch(() => [])) {
     const candidate = `${root}/${entry.name}/${sessionId}`
-    if (entry.kind === 'dir' && (await $.fs.exists(candidate))) return (sessionFolder = candidate)
+    if (entry.kind === 'dir' && (await $.fs.exists(candidate))) {
+      sessionFolder = { id: sessionId, path: candidate }
+      return candidate
+    }
   }
   return undefined
 }
@@ -236,6 +241,13 @@ async function withThumbs<T extends { picture: Picture; thumb?: Thumb | null }>(
   return items
 }
 
+// Watches the prompt for pasted images. Started once per load, from whichever comes first.
+function startWatching($: EngineInterface) {
+  if (isWatching) return
+  isWatching = true
+  $.clock.every(POLL_MS, () => check($))
+}
+
 // ---------- drawing ----------
 
 // The biggest box of cells that fits the room and keeps the picture's shape.
@@ -345,8 +357,33 @@ function mayHavePreview(call: { tool: string; input: unknown }): boolean {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     realPictures = undefined
-    $.clock.every(POLL_MS, () => check($))
+    startWatching($)
+    await $.command.register({
+      name: 'image-preview',
+      description: 'Show what image-preview sees: terminal mode, image folder and pasted images',
+    })
     return next(e)
+  })
+
+  // A fallback start, in case the mod joined a session in a way that skipped session.start.
+  on('prompt.submit', async ($, e, next) => {
+    startWatching($)
+    return next(e)
+  })
+
+  on('command.run', { command: 'image-preview' }, async $ => {
+    startWatching($)
+    const folder = await findSessionFolder($)
+    const pasted = folder ? (await $.fs.list(`${folder}/images`).catch(() => [])).filter(f => f.kind === 'file') : []
+    const lines = [
+      `pictures: ${(await canDrawPictures($)) ? 'real (this terminal draws them)' : 'blocks (this terminal does not draw pictures)'}`,
+      `TERM_PROGRAM=${(await $.env.get('TERM_PROGRAM')) ?? '-'}  TMUX=${(await $.env.get('TMUX')) ? 'yes' : 'no'}`,
+      `image folder: ${folder ?? 'not found yet (paste an image first)'}`,
+      `pasted images this session: ${pasted.length}`,
+      `images in the prompt now: ${(await read($, images)).map(i => '#' + i.n).join(' ') || 'none'}`,
+      `watching the prompt: ${isWatching ? 'yes' : 'no'}`,
+    ]
+    return { text: lines.join('\n') }
   })
 
   // Leave nothing behind: remove the PNG copies this mod made.
