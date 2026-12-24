@@ -4,8 +4,6 @@ See pictures right in Claude Code, and click any of them to enlarge it in place.
 
 ## Install
 
-This repository is private: you need access to it on GitHub, and your computer needs a git login for github.com (an SSH key, or `gh auth login` then `gh auth setup-git`).
-
 Inside Claude Code, run:
 
 ```
