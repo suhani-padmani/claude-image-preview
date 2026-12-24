@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
 import type { Zoomable } from '../types'
+import { blockCells, decodeBmp, drawsPictures } from './blocks'
+import type { Thumb } from './blocks'
 
 // Shows pictures as thumbnails you can click to enlarge in place:
 // - images pasted into the prompt (gone once the prompt is sent)
@@ -31,6 +33,11 @@ const PATH_IN_TEXT = /(?:^|[\s'"=(:])((?:~|\.{1,2})?\/?[\w@%+.,\/-]*\.(?:png|jpe
 type Picture = { path: string; width: number; height: number }
 
 let sessionFolder: string | undefined
+// Whether this terminal shows real pictures; otherwise pictures are drawn in blocks.
+let realPictures: boolean | undefined
+const thumbs = new Map<string, Thumb | null>()
+// Most cells a blocky picture uses, to keep each drawing small.
+const MAX_BLOCK_CELLS = 5000
 let lastKey = ''
 let isChecking = false
 const pictures = new Map<string, Picture | null>()
@@ -183,6 +190,52 @@ async function check($: EngineInterface) {
   }
 }
 
+// ---------- blocky pictures ----------
+
+async function canDrawPictures($: EngineInterface): Promise<boolean> {
+  if (realPictures === undefined) {
+    const env = {
+      TERM: await $.env.get('TERM'),
+      TERM_PROGRAM: await $.env.get('TERM_PROGRAM'),
+      TMUX: await $.env.get('TMUX'),
+      STY: await $.env.get('STY'),
+      KITTY_WINDOW_ID: await $.env.get('KITTY_WINDOW_ID'),
+      GHOSTTY_RESOURCES_DIR: await $.env.get('GHOSTTY_RESOURCES_DIR'),
+      CLAUDE_CODE_FORCE_TERMINAL_IMAGES: await $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES'),
+      CLAUDE_CODE_SESSION_KIND: await $.env.get('CLAUDE_CODE_SESSION_KIND'),
+      CLAUDE_IMAGE_PREVIEW_RENDERER: await $.env.get('CLAUDE_IMAGE_PREVIEW_RENDERER'),
+    }
+    realPictures = drawsPictures(env)
+  }
+  return realPictures
+}
+
+// A small BMP copy made with sips, read into pixels, then deleted straight away.
+async function thumbFor($: EngineInterface, p: Picture): Promise<Thumb | null> {
+  if (thumbs.has(p.path)) return thumbs.get(p.path)!
+  const folder = await findSessionFolder($)
+  if (!folder) return null
+  const out = `${folder}/image-preview-blocks-${shortHash(p.path)}.bmp`
+  const { exitCode } = await $.process
+    .run(['sips', '-s', 'format', 'bmp', '-Z', '320', p.path, '--out', out])
+    .catch(() => ({ exitCode: 1 }))
+  let thumb: Thumb | null = null
+  if (exitCode === 0) {
+    const base64 = await $.fs.read(out, { as: 'bytes' }).then(r => r.base64, () => undefined)
+    if (base64) thumb = decodeBmp(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
+  }
+  await $.process.run(['rm', '-f', out]).catch(() => undefined)
+  thumbs.set(p.path, thumb)
+  return thumb
+}
+
+// Adds the blocky copy to each tile when this terminal can't show real pictures.
+async function withThumbs<T extends { picture: Picture; thumb?: Thumb | null }>($: EngineInterface, items: T[]): Promise<T[]> {
+  if (await canDrawPictures($)) return items
+  for (const item of items) item.thumb = await thumbFor($, item.picture)
+  return items
+}
+
 // ---------- drawing ----------
 
 // The biggest box of cells that fits the room and keeps the picture's shape.
@@ -196,16 +249,28 @@ function fit(p: Picture, columns: number, rows: number) {
   return { columns: Math.max(4, c), rows: r }
 }
 
-type Ui = Pick<Elements['terminal'], 'Box' | 'Client' | 'Image' | 'Text'>
-type TileArgs = { id: string; picture: Picture; caption: string; isBig: boolean; room: { columns: number; rows: number } }
+type Ui = Pick<Elements['terminal'], 'Box' | 'Client' | 'Image' | 'Raster' | 'Text'>
+type TileArgs = {
+  id: string
+  picture: Picture
+  caption: string
+  isBig: boolean
+  room: { columns: number; rows: number }
+  // Present when the picture is drawn in blocks instead.
+  thumb?: Thumb | null
+}
 
 // One picture with an invisible click layer over it. Small: framed, with a caption.
 // Big: no frame or caption, so the picture gets all the room.
 function tile(ui: Ui, a: TileArgs) {
-  const { Box, Client, Image, Text } = ui
-  const box = a.isBig
+  const { Box, Client, Image, Raster, Text } = ui
+  let box = a.isBig
     ? fit(a.picture, a.room.columns, a.room.rows)
     : fit(a.picture, SMALL_COLUMNS, Math.min(SMALL_ROWS, Math.max(1, a.room.rows - 3)))
+  if (a.thumb && box.columns * box.rows > MAX_BLOCK_CELLS) {
+    const scale = Math.sqrt(MAX_BLOCK_CELLS / (box.columns * box.rows))
+    box = { columns: Math.max(4, Math.floor(box.columns * scale)), rows: Math.max(1, Math.floor(box.rows * scale)) }
+  }
   return (
     <Box
       key={`tile-${a.id}`}
@@ -214,13 +279,22 @@ function tile(ui: Ui, a: TileArgs) {
       {...(a.isBig ? {} : { borderStyle: 'round' as const, borderDimColor: true })}
     >
       <Box flexDirection="column">
-        <Image
-          key={`${a.isBig ? 'big' : 'small'}-${a.id}`}
-          source={{ file: a.picture.path, format: 'png' }}
-          columns={box.columns}
-          rows={box.rows}
-          alt={`[${a.caption}]`}
-        />
+        {a.thumb ? (
+          <Raster
+            key={`${a.isBig ? 'big' : 'small'}-blocks-${a.id}`}
+            columns={box.columns}
+            rows={box.rows}
+            cells={blockCells(a.thumb, box.columns, box.rows)}
+          />
+        ) : (
+          <Image
+            key={`${a.isBig ? 'big' : 'small'}-${a.id}`}
+            source={{ file: a.picture.path, format: 'png' }}
+            columns={box.columns}
+            rows={box.rows}
+            alt={`[${a.caption}]`}
+          />
+        )}
         <Box position="absolute" top={0} left={0} width={box.columns} height={box.rows}>
           <Client key={`click-${a.id}`} module="./click.tsx" props={{ id: a.id }} width={box.columns} height={box.rows} />
         </Box>
@@ -261,7 +335,7 @@ async function previewTiles($: EngineInterface, calls: Call[], viewport?: { colu
       if (p) items.push({ id: `file-${shortHash(key)}`, picture: p, caption: `${path.split('/').pop()}`, room })
     }
   }
-  return items
+  return withThumbs($, items)
 }
 
 function mayHavePreview(call: { tool: string; input: unknown }): boolean {
@@ -270,6 +344,7 @@ function mayHavePreview(call: { tool: string; input: unknown }): boolean {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    realPictures = undefined
     $.clock.every(POLL_MS, () => check($))
     return next(e)
   })
@@ -323,12 +398,10 @@ export const register: Register = on => {
     if (list.length === 0) return next(e)
     const ui = $.ui.resolve(e)
     const room = { columns: e.props.bodyColumns, rows: e.props.maxRows }
-    const items = list.map(i => ({
-      id: `prompt-${i.n}`,
-      picture: i,
-      caption: `#${i.n}`,
-      room,
-    }))
+    const items = await withThumbs(
+      $,
+      list.map(i => ({ id: `prompt-${i.n}`, picture: i as Picture, caption: `#${i.n}`, room }) as Omit<TileArgs, 'isBig'>),
+    )
     return tileRow(ui, items, await read($, open))
   })
 

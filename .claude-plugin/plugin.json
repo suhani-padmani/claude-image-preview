@@ -1,6 +1,6 @@
 {
   "name": "image-preview",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See the images you paste as thumbnails above the prompt, and click one to enlarge it in place",
   "types": "./types/index.d.ts"
 }

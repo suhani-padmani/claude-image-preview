@@ -33,8 +33,12 @@ Supported files: PNG, JPG, WebP, GIF (first frame), HEIC, TIFF, BMP, SVG and PDF
 - Copies it makes to draw a picture (for example a PDF page) are deleted when the session ends.
 - If you also have the image-view mod, image-preview hides its row so pictures don't show twice.
 
+## Settings
+
+Set `CLAUDE_IMAGE_PREVIEW_RENDERER` to `image` or `blocks` (in the `env` block of `~/.claude/settings.json`) to choose the picture style yourself instead of letting the mod decide.
+
 ## Requirements
 
-- A terminal that draws pictures: Ghostty, kitty or cmux. Other terminals show `[Image #N]` text instead.
-- macOS for JPG, WebP, HEIC, SVG and PDF (it uses the built-in `sips` and Quick Look tools). PNG works anywhere.
+- Any terminal. Ghostty, kitty and cmux show real pictures. Other terminals, and any terminal inside tmux, show a lower-resolution picture drawn with colored blocks.
+- macOS for JPG, WebP, HEIC, SVG and PDF, and for the block pictures (it uses the built-in `sips` and Quick Look tools). Real PNG pictures work anywhere.
 - A recent Claude Code version with mods support.
